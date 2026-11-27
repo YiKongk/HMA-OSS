@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
+import android.os.Process
+import android.os.UserHandle
 import androidx.annotation.RequiresApi
 import com.v7878.unsafe.Reflection.getDeclaredMethod
 import icu.nullptr.hidemyapplist.common.OSUtils
@@ -121,20 +123,50 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                 )
             }
 
-            hookBefore(
-                arrayOf(COMPUTER_ENGINE_CLASS, PERMISSION_MANAGER_SERVICE_CLASS),
-                arrayOf("checkUidPermission"),
-            ) { methodName, frame, returnValue ->
-                val uid = frame.dumpArgs().firstWithType<Int>()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                // ComputerEngine.checkUidPermission is a final one-liner, and AOT compilation
+                // (speed-profile) inlines it into IPackageManagerBase.checkUidPermission, so a
+                // hook on it is never reached from Binder calls. On Android 15+ the
+                // IPackageManager, IPermissionManager and IActivityManager.checkPermission paths
+                // all converge on the public PermissionManagerService.checkUidPermission, which
+                // is reached through a virtual or Binder call and can be hooked reliably.
+                hookBefore(
+                    PERMISSION_MANAGER_SERVICE_CLASS,
+                    "checkUidPermission",
+                    3,
+                ) { methodName, frame, returnValue ->
+                    val callingUid = Binder.getCallingUid()
+                    // Hot path: skip system callers and an app checking its own UID
+                    if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) return@hookBefore
+                    // Argument 0 is `this`; signature is (int uid, String permName, int deviceId)
+                    val uid = frame.getArgument(1) as? Int ?: return@hookBefore
+                    if (uid == callingUid || UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return@hookBefore
 
-                applyPackageHiding(
-                    methodName,
-                    returnValue,
-                    { Binder.getCallingUid() },
-                    { getPackagesForUidLocal(pms, uid).firstOrNull() },
-                    ::getPackagesForUidLocal,
-                    PackageManager.PERMISSION_DENIED
-                )
+                    applyPackageHiding(
+                        methodName,
+                        returnValue,
+                        { callingUid },
+                        { getPackagesForUidLocal(pms, uid).firstOrNull() },
+                        ::getPackagesForUidLocal,
+                        PackageManager.PERMISSION_DENIED
+                    )
+                }
+            } else {
+                hookBefore(
+                    arrayOf(COMPUTER_ENGINE_CLASS, PERMISSION_MANAGER_SERVICE_CLASS),
+                    arrayOf("checkUidPermission"),
+                ) { methodName, frame, returnValue ->
+                    val uid = frame.dumpArgs().firstWithType<Int>()
+
+                    applyPackageHiding(
+                        methodName,
+                        returnValue,
+                        { Binder.getCallingUid() },
+                        { getPackagesForUidLocal(pms, uid).firstOrNull() },
+                        ::getPackagesForUidLocal,
+                        PackageManager.PERMISSION_DENIED
+                    )
+                }
             }
         }
     }
