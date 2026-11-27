@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Binder
 import android.os.Build
 import android.os.Process
-import android.os.UserHandle
 import androidx.annotation.RequiresApi
 import com.v7878.unsafe.Reflection.getDeclaredMethod
 import icu.nullptr.hidemyapplist.common.OSUtils
@@ -28,6 +27,9 @@ import java.lang.reflect.Method
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 open class PmsHookTarget33 : PmsHookTargetBase() {
     override val TAG = "PmsHookTarget33"
+
+    // Same as UserHandle.PER_USER_RANGE (hidden API): uid % range == appId
+    private val PER_USER_RANGE = 100000
 
     protected open val getPackagesForUidMethod: Method by lazy {
         getDeclaredMethod(
@@ -137,10 +139,10 @@ open class PmsHookTarget33 : PmsHookTargetBase() {
                 ) { methodName, frame, returnValue ->
                     val callingUid = Binder.getCallingUid()
                     // Hot path: skip system callers and an app checking its own UID
-                    if (UserHandle.getAppId(callingUid) < Process.FIRST_APPLICATION_UID) return@hookBefore
+                    if ((callingUid % PER_USER_RANGE) < Process.FIRST_APPLICATION_UID) return@hookBefore
                     // Argument 0 is `this`; signature is (int uid, String permName, int deviceId)
                     val uid = frame.getArgument(1) as? Int ?: return@hookBefore
-                    if (uid == callingUid || UserHandle.getAppId(uid) < Process.FIRST_APPLICATION_UID) return@hookBefore
+                    if (uid == callingUid || (uid % PER_USER_RANGE) < Process.FIRST_APPLICATION_UID) return@hookBefore
 
                     applyPackageHiding(
                         methodName,
