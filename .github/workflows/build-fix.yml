@@ -30,6 +30,10 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*') }}
           restore-keys: ${{ runner.os }}-gradle-
 
+      # build.gradle.kts requires the file; every key has a default (debug signing)
+      - name: Create local.properties
+        run: touch local.properties
+
       - name: Gradle prebuild
         run: ./gradlew prebuild
 
