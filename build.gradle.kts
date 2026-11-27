@@ -32,14 +32,39 @@ extra["crowdinProjectId"] = crowdinProjectId
 val crowdinApiKey: String = localProperties.getProperty("crowdinApiKey", "")
 extra["crowdinApiKey"] = crowdinApiKey
 
+// Fork releases (.github/workflows/fork-release.yml) pass the GitHub repo and the release tag,
+// e.g. forkRepo=owner/HMA-OSS, forkVersionName=oss-177.1. The tag becomes the version name and
+// the part after the last '.' the fork revision. Update checks then follow the fork's releases.
+val forkRepo: String? = localProperties.getProperty("forkRepo")?.ifBlank { null }
+val forkVersionName: String? = localProperties.getProperty("forkVersionName")?.ifBlank { null }
+val forkRevision: Int? = forkVersionName?.substringAfterLast('.', "")?.toIntOrNull()
+check(forkVersionName == null || (forkRevision != null && forkRevision in 1..99)) {
+    "forkVersionName must end with .<revision 1-99>, e.g. oss-177.1"
+}
+val updateRepo = forkRepo ?: "frknkrc44/HMA-OSS"
+extra["updateRepo"] = updateRepo
+extra["updateJsonUrl"] = if (forkRepo != null) {
+    "https://github.com/$forkRepo/releases/latest/download/update.json"
+} else {
+    "https://furkank.net/hma_oss_update_checker.json"
+}
+extra["moduleAuthor"] = if (forkRepo != null) {
+    "frknkrc44, ${forkRepo.substringBefore('/')}"
+} else {
+    "frknkrc44"
+}
+
 fun getUncommittedSuffix(): String {
     if (officialBuild) return ""
 
     val shortRef = "git rev-parse --short HEAD".execute()
 
     if (ciBuild) {
-        val headRefVal = providers.environmentVariable("GITHUB_HEAD_REF").orElse("HEAD").get()
-        return "$headRefVal-$shortRef"
+        // GITHUB_HEAD_REF is set but empty outside pull requests; fall back to the pushed ref
+        val headRefVal = providers.environmentVariable("GITHUB_HEAD_REF").orNull?.ifBlank { null }
+            ?: providers.environmentVariable("GITHUB_REF_NAME").orNull?.ifBlank { null }
+            ?: "HEAD"
+        return "${headRefVal.replace('/', '_')}-$shortRef"
     }
 
     var returnedVal = ""
@@ -62,6 +87,8 @@ fun getUncommittedSuffix(): String {
 }
 
 val gitVersionName: String get() {
+    if (forkVersionName != null) return forkVersionName
+
     val suffix = getUncommittedSuffix()
 
     return suffix.ifEmpty {
@@ -82,7 +109,9 @@ extra["targetSdkVer"] = targetSdkVer
 val minorSdkVer = 2
 extra["minorSdkVer"] = minorSdkVer
 
-val appVerCode = gitCommitCount + 0x6f7373 // commit count + 0xOSS
+val upstreamVerCode = gitCommitCount + 0x6f7373 // commit count + 0xOSS
+// Fork builds: upstream code * 100 + revision, always above the upstream build they are based on
+val appVerCode = if (forkRevision != null) upstreamVerCode * 100 + forkRevision else upstreamVerCode
 extra["appVerCode"] = appVerCode
 val appVerName = gitVersionName
 extra["appVerName"] = appVerName

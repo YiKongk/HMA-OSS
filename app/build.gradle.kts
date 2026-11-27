@@ -115,6 +115,7 @@ android {
 
     defaultConfig {
         buildConfigField("String[]", "SUPPORTED_LOCALES", generateSupportedLocales())
+        buildConfigField("String", "UPDATE_REPO", "\"${rootProject.extra["updateRepo"]}\"")
     }
 
     buildFeatures {
